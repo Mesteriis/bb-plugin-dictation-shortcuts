@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { mountKeyboard, toggleNativeVoice } from '../keyboard';
 
-function fixture() {
+function fixture(extra: Parameters<typeof mountKeyboard>[1] = {}) {
   const spaces: string[] = [];
   const dom = new JSDOM('<div data-app-composer><form data-promptbox><textarea></textarea></form></div><input id="other">');
   const { document: doc } = dom.window;
@@ -18,7 +18,7 @@ function fixture() {
       b.onclick = () => { clicks.push(label); }; root.append(b);
     }
   }
-  const dispose = mountKeyboard(doc, {holdDelayMs: 20, insertSpace: () => { spaces.push(" "); }});
+  const dispose = mountKeyboard(doc, {holdDelayMs: 20, insertSpace: () => { spaces.push(" "); }, ...extra});
   function key(key: string, options: KeyboardEventInit = {}, target: Element = editor, type = 'keydown') {
     const e = new dom.window.KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...options });
     target.dispatchEvent(e); return e;
@@ -169,9 +169,49 @@ test('click into another field during hold keeps focus there', async () => {
   f.controls('Start voice input'); await pause();
   assert.equal(f.doc.activeElement, other);f.dispose();f.dom.window.close();
 });
-test('normal Space release does not move focus', async () => {
+test('focus lost during recording returns to composer after normal Space release', async () => {
+  const f=fixture(); f.controls('Start voice input'); f.key(' '); await pause();
+  f.controls('Cancel recording','Stop and add to draft'); f.editor.blur(); f.key(' ',{},f.doc.body,'keyup');
+  f.controls('Cancel transcription'); await pause();
+  assert.notEqual(f.doc.activeElement, f.editor);
+  f.controls('Start voice input'); await pause();
+  assert.equal(f.doc.activeElement, f.editor);f.dispose();f.dom.window.close();
+});
+test('click elsewhere after release keeps focus away from composer', async () => {
   const f=fixture(); f.controls('Start voice input'); f.key(' '); await pause();
   f.controls('Cancel recording','Stop and add to draft'); f.key(' ',{},f.editor,'keyup');
-  f.editor.blur(); f.controls('Start voice input'); await pause();
+  f.controls('Cancel transcription'); f.editor.blur();
+  f.doc.body.dispatchEvent(new f.dom.window.Event('pointerdown', { bubbles: true }));
+  f.controls('Start voice input'); await pause();
   assert.notEqual(f.doc.activeElement, f.editor);f.dispose();f.dom.window.close();
+});
+
+test('Enter while transcribing sends once transcription ends when the setting is on', async () => {
+  let armed = 0, sent = 0;
+  const f = fixture({ sendAfterTranscription: () => { armed++; return () => { sent++; }; } });
+  f.controls('Cancel transcription', 'Transcribing voice input', 'Send voice input');
+  assert.equal(f.key('Enter').defaultPrevented, true);
+  f.key('Enter', {}, f.editor, 'keyup'); f.key('Enter');
+  assert.equal(armed, 1); assert.equal(sent, 0); assert.deepEqual(f.clicks, []);
+  f.controls('Start voice input'); await pause();
+  assert.equal(sent, 1); f.dispose(); f.dom.window.close();
+});
+test('Escape after Enter while transcribing cancels the pending send', async () => {
+  let sent = 0;
+  const f = fixture({ sendAfterTranscription: () => () => { sent++; } });
+  f.controls('Cancel transcription'); f.key('Enter'); f.key('Enter', {}, f.editor, 'keyup');
+  f.key('Escape'); f.controls('Start voice input'); await pause();
+  assert.equal(sent, 0); assert.deepEqual(f.clicks, ['Cancel transcription']); f.dispose(); f.dom.window.close();
+});
+test('setting off: Enter while transcribing stays swallowed and sends nothing', async () => {
+  const f = fixture({ sendAfterTranscription: () => undefined });
+  f.controls('Cancel transcription'); assert.equal(f.key('Enter').defaultPrevented, true);
+  f.controls('Start voice input'); await pause();
+  assert.deepEqual(f.clicks, []); f.dispose(); f.dom.window.close();
+});
+test('Enter during recording still only adds to draft, without arming a send', () => {
+  let armed = 0;
+  const f = fixture({ sendAfterTranscription: () => { armed++; return () => {}; } });
+  f.controls('Cancel recording', 'Stop and add to draft', 'Send voice input'); f.key('Enter');
+  assert.equal(armed, 0); assert.deepEqual(f.clicks, ['Stop and add to draft']); f.dispose(); f.dom.window.close();
 });

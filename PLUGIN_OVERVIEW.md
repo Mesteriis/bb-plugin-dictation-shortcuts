@@ -4,6 +4,7 @@
 - Press **Enter** while still holding Space to finish, transcribe and send the message right away.
 - Press **Enter** during recording to finish and add the transcript to the draft. Release the key and press Enter again to send.
 - Press **Escape** to cancel recording or transcription.
+- Optional: turn on **Enter during transcription sends** in the plugin's settings. Then pressing **Enter** while the transcription spinner is showing sends the message as soon as the text arrives. It is off by default.
 - Use **Ctrl+Shift+Space** to toggle recording without holding a key. Rebind this command in Settings → Keyboard.
 
 ## Hints where you need them

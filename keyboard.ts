@@ -28,6 +28,11 @@ export interface KeyboardOptions {
   insertSpace?: (root: HTMLElement) => void;
   focusComposer?: (root: HTMLElement) => void;
   holdDelayMs?: number;
+  /**
+   * Enter during transcription (opt-in setting). Returns the action to run once
+   * transcription ends, or undefined to keep Enter swallowed.
+   */
+  sendAfterTranscription?: (root: HTMLElement) => (() => void) | undefined;
 }
 export function mountKeyboard(doc: Document, options: KeyboardOptions = {}): () => void {
   let swallowedEnter = false;
@@ -71,8 +76,8 @@ export function mountKeyboard(doc: Document, options: KeyboardOptions = {}): () 
     if (rank[finish] > rank[hold.finish]) hold.finish = finish;
     settleHold();
   };
-  // A click or window switch interrupts the hold and leaves focus outside the
-  // composer; once the transcript lands in the draft, put the caret back so Enter sends.
+  // BB may move focus out of the editor while recording, and a click or window switch
+  // interrupts the hold; once the transcript lands in the draft, put the caret back so Enter sends.
   let refocus: HTMLElement | null = null;
   const textEntry = (el: Element | null) => !!el?.closest('input, textarea, select, [contenteditable="true"]');
   const focusComposer = (root: HTMLElement) => {
@@ -91,11 +96,20 @@ export function mountKeyboard(doc: Document, options: KeyboardOptions = {}): () 
       refocus = null; focusComposer(root);
     }, 0);
   };
+  // Enter while transcribing: send once BB has finished and left the recorder.
+  let pendingSend: { root: HTMLElement; send: () => void } | null = null;
+  const settlePendingSend = () => {
+    if (!pendingSend) return;
+    const { root, send } = pendingSend;
+    if (!root.isConnected) { pendingSend = null; return; }
+    if (activeVoice(root)) return;
+    pendingSend = null; send();
+  };
   const interrupt = () => {
     if (hold?.started) refocus = hold.root;
     releaseHold('draft');
   };
-  const observer = new doc.defaultView!.MutationObserver(() => { settleHold(); settleRefocus(); });
+  const observer = new doc.defaultView!.MutationObserver(() => { settleHold(); settleRefocus(); settlePendingSend(); });
   observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'disabled'] });
   const rootForEvent = (event: KeyboardEvent): HTMLElement | null => {
     const target = event.target instanceof doc.defaultView!.Element ? event.target : null;
@@ -125,7 +139,7 @@ export function mountKeyboard(doc: Document, options: KeyboardOptions = {}): () 
         if (!hold || !visible(root) || blockedByOverlay()) { releaseHold('cancel'); return; }
         const start = voiceButton(root, 'Start voice input');
         if (!start) { flushTap(); return; }
-        hold.started = true;
+        hold.started = true; refocus = root;
         start.click();
       }, options.holdDelayMs ?? 300);
       return;
@@ -133,11 +147,18 @@ export function mountKeyboard(doc: Document, options: KeyboardOptions = {}): () 
     if (e.key !== 'Enter' && e.key !== 'Escape') return;
     const root = rootForEvent(e);
     if (!root || !activeVoice(root)) return;
-    consume(e);
+    consume(e); refocus = root;
     if (e.key === 'Enter') {
       swallowedEnter = true;
-      if (!e.repeat) voiceButton(root, 'Stop and add to draft')?.click();
+      if (e.repeat) return;
+      const stop = voiceButton(root, 'Stop and add to draft');
+      if (stop) { stop.click(); return; }
+      if (pendingSend?.root !== root && voiceButton(root, 'Cancel transcription')) {
+        const send = options.sendAfterTranscription?.(root);
+        if (send) pendingSend = { root, send };
+      }
     } else if (!e.repeat) {
+      if (pendingSend?.root === root) pendingSend = null;
       (voiceButton(root, 'Cancel recording') || voiceButton(root, 'Cancel transcription'))?.click();
     }
   };
@@ -149,7 +170,8 @@ export function mountKeyboard(doc: Document, options: KeyboardOptions = {}): () 
     }
   };
   const blur = () => { swallowedEnter = false; swallowSpaceUp = false; interrupt(); };
-  const pointer = () => { if (hold && !hold.started) flushTap(); else interrupt(); };
+  // A click after release means the user went elsewhere: do not pull focus back.
+  const pointer = () => { if (!hold) refocus = null; else if (!hold.started) flushTap(); else interrupt(); };
   const hidden = () => { if (doc.hidden) blur(); };
   doc.addEventListener('keydown', down, true);
   doc.addEventListener('keyup', up, true);
@@ -157,7 +179,7 @@ export function mountKeyboard(doc: Document, options: KeyboardOptions = {}): () 
   doc.addEventListener('visibilitychange', hidden);
   doc.defaultView?.addEventListener('blur', blur);
   return () => {
-    releaseHold('cancel'); hold = null; refocus = null; observer.disconnect();
+    releaseHold('cancel'); hold = null; refocus = null; pendingSend = null; observer.disconnect();
     doc.removeEventListener('keydown', down, true);
     doc.removeEventListener('keyup', up, true);
     doc.removeEventListener('pointerdown', pointer, true);

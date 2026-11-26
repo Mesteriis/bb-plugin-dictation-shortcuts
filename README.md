@@ -5,9 +5,10 @@ A small BB plugin controlling BB's existing voice input. Installed and checked o
 - **Hold Space (300 ms)** in the chat editor to record; release to stop and transcribe into the draft. A short tap inserts one normal space.
 - **Enter while still holding Space**: stop, transcribe and send in one step, using BB's own *Send voice input* recorder control. Releasing Space afterwards does nothing extra.
 - **Ctrl+Shift+Space**: start recording; press again to stop and transcribe into the draft.
-- **Enter** during recording started by toggle or the microphone button, or after Space was released: stop and transcribe into the draft. During transcription it does not send. Release Enter before pressing it again to send normally.
+- **Enter** during recording started by toggle or the microphone button, or after Space was released: stop and transcribe into the draft. During transcription it does not send, unless *Enter during transcription sends* is turned on (see below). Release Enter before pressing it again to send normally.
 - **Escape** during recording or transcription: cancel using BB's own cancel control.
 - Enter/Escape also work when recording was started with the native microphone button.
+- **Enter during transcription sends** (plugin setting, off by default): while the transcription spinner is showing, Enter sends the message as soon as the transcript lands in the draft. It sends through the composer SDK's `submit`, only when the transcript actually changed the draft, so a cancelled or failed transcription sends nothing. Escape after that Enter still cancels. Turn it on in Settings → Installed plugins → Dictation Shortcuts, or `bb plugin config dictation-shortcuts set sendDuringTranscription true`.
 - Hover the native microphone/stop controls for keyboard hints in BB’s existing tooltip; there is no extra browser tooltip. Hold Command on macOS (or Control) for 700 ms to show shortcut badges next to them. BB’s Show keyboard hints setting is respected.
 - Focus loss ends a held recording. Escape cancels it even if microphone initialization is still pending.
 
